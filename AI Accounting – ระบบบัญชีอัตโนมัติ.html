@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AI Accounting – ระบบบัญชีอัตโนมัติ</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.24.7/babel.min.js"></script>
+<style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+body{font-family:'Noto Sans Thai',sans-serif;background:#f3f6f6;color:#12313a;margin:0}.n{font-variant-numeric:tabular-nums;text-align:right}
+td,th{padding:.45rem .75rem}th{text-align:left;font-weight:500;background:#e6eeee}tbody tr{border-top:1px solid #dbe5e5}</style>
+</head><body><div id="root"></div>
+<script type="text/babel">
+const {useState,useEffect}=React;
+/* ===== ชั้นข้อมูลในเบราว์เซอร์ (แทน SQLite) ===== */
+const K='ai-accounting-v1';const today=()=>new Date().toISOString().slice(0,10);
+const JN=['purchase','sales','receipt','payment','general'];
+let S=null,DB=null,saveT=null;
+const persist=()=>{try{localStorage.setItem(K,JSON.stringify(S))}catch{}clearTimeout(saveT);saveT=setTimeout(async()=>{if(!DB)return;try{await DB.set({json:JSON.stringify(S),at:Date.now()})}catch{}},600)};
+const ACC=[['1110','เงินสด','asset'],['1120','เงินฝากธนาคาร','asset'],['1130','ลูกหนี้การค้า','asset'],['1140','สินค้าคงเหลือ','asset'],['1210','อุปกรณ์สำนักงาน','asset'],['2110','เจ้าหนี้การค้า','liability'],['2210','เงินกู้ยืม','liability'],['3110','ทุน - เจ้าของ','equity'],['3120','ถอนใช้ส่วนตัว','equity'],['4110','ขายสินค้า','revenue'],['4120','รายได้ค่าบริการ','revenue'],['5110','ซื้อสินค้า','expense'],['5210','เงินเดือนและค่าแรง','expense'],['5220','ค่าเช่า','expense'],['5230','ค่าสาธารณูปโภค','expense'],['5240','ค่าโฆษณา','expense'],['5290','ค่าใช้จ่ายเบ็ดเตล็ด','expense']].map(([code,name,type])=>({code,name,type}));
+function check(e,id){
+ const L=(e.lines||[]).map(l=>({account:String(l.account||''),debit:+l.debit||0,credit:+l.credit||0})).filter(l=>l.debit||l.credit);
+ if(!JN.includes(e.journal))throw new Error('ไม่พบสมุดรายวันที่ระบุ');
+ if(L.length<2)throw new Error('ต้องมีอย่างน้อย 2 บรรทัด (เดบิตและเครดิต)');
+ for(const l of L){if(!S.accounts.some(a=>a.code===l.account))throw new Error('ไม่พบบัญชี '+l.account);if(l.debit<0||l.credit<0||(l.debit&&l.credit))throw new Error('แต่ละบรรทัดต้องเป็นเดบิตหรือเครดิตอย่างใดอย่างหนึ่ง')}
+ const d=L.reduce((s,l)=>s+l.debit,0),c=L.reduce((s,l)=>s+l.credit,0);
+ if(Math.abs(d-c)>0.005)throw new Error(`ยอดเดบิต (${d.toFixed(2)}) ไม่เท่ากับเครดิต (${c.toFixed(2)})`);
+ if(L.some(l=>['1130','2110'].includes(l.account))&&!(e.partner||'').trim())throw new Error('ต้องระบุคู่ค้าเมื่อใช้บัญชีลูกหนี้/เจ้าหนี้');
+ return L}
+function save(e,id){
+ const L=check(e),date=e.date||today(),partner=(e.partner||'').trim();
+ const hash=JSON.stringify([e.journal,date,partner,L.map(l=>[l.account,l.debit,l.credit]).sort()]);
+ if(S.entries.some(x=>x.status==='posted'&&x.hash===hash&&x.id!==id))throw new Error('รายการนี้ถูกบันทึกแล้ว (ระบบป้องกันรายการซ้ำ)');
+ const rec={journal:e.journal,date,description:e.description||'',partner,hash,lines:L};
+ if(id){const x=S.entries.find(x=>x.id===id);if(!x||x.status!=='posted')throw new Error('แก้ไขไม่ได้: ไม่พบรายการ หรือรายการถูกยกเลิกแล้ว');Object.assign(x,rec)}
+ else{id=S.nextId++;S.entries.push({id,status:'posted',...rec})}
+ persist();return id}
+function seed(){S={accounts:ACC,entries:[],nextId:1};
+ const D=(j,d,desc,p,dr,cr,a)=>save({journal:j,date:d,description:desc,partner:p,lines:[{account:dr,debit:a},{account:cr,credit:a}]});
+ D('receipt','2026-11-01','เจ้าของนำเงินสดมาลงทุน','','1110','3110',500000);D('purchase','2026-11-03','ซื้อสินค้าเป็นเงินเชื่อจากบริษัท ABC','บริษัท ABC','5110','2110',10000);
+ D('sales','2026-11-05','ขายสินค้าเป็นเงินเชื่อให้บริษัท XYZ','บริษัท XYZ','1130','4110',25000);D('payment','2026-11-07','จ่ายค่าเช่าสำนักงานเป็นเงินสด','','5220','1110',8000);
+ D('receipt','2026-11-12','รับชำระหนี้จากบริษัท XYZ บางส่วน','บริษัท XYZ','1110','1130',10000);D('payment','2026-11-15','ซื้อคอมพิวเตอร์เป็นเงินสด','','1210','1110',30000)}
+try{S=JSON.parse(localStorage.getItem(K))}catch{}if(!S)seed();
+const P=()=>S.entries.filter(e=>e.status==='posted').flatMap(e=>e.lines.map(l=>({...l,entry_id:e.id,date:e.date,journal:e.journal,description:e.description,partner:e.partner})));
+const nameOf=c=>(S.accounts.find(a=>a.code===c)||{}).name||c;
+
+/* ===== AI วิเคราะห์รายการค้า (Demo Mode: กฎบัญชีเบื้องต้น) ===== */
+function rule(t){
+ const tt=t.replace(/,/g,'');const m=tt.match(/(\d+(?:\.\d+)?)\s*บาท/)||[...tt.matchAll(/\d+(?:\.\d+)?/g)].pop();
+ const amt=m?parseFloat(m[1]??m[0]):0;
+ const partner=(t.match(/(?:บริษัท|ห้างหุ้นส่วน|ร้าน|คุณ)\s*[A-Za-z0-9ก-๙]+/)||[''])[0].replace(/\s+/g,' ');
+ const credit=/เงินเชื่อ|เชื่อ|ค้างจ่าย/.test(t),cash=/เงินสด|ชำระสด|เป็นสด/.test(t),bank=/โอน|ธนาคาร|เช็ค/.test(t),pay=bank?'1120':'1110';
+ const out={text:t,partner,lines:[],journal:'',reason:''};const ask=q=>({...out,question:q});
+ const R=(journal,dr,cr,reason)=>({...out,journal,reason,lines:[{account:dr,debit:amt,credit:0},{account:cr,debit:0,credit:amt}]});
+ if(!amt)return ask('ไม่พบจำนวนเงิน กรุณาระบุจำนวนเงิน (บาท)');
+ const needP=r=>!partner?ask('ระบุชื่อคู่ค้า (ลูกหนี้/เจ้าหนี้) ด้วย เช่น "บริษัท ABC"'):r;
+ const how=f=>credit?needP(f('credit')):(cash||bank)?f('cash'):ask('ชำระเป็นเงินสด/โอน หรือเป็นเงินเชื่อ?');
+ if(/รับชำระ|รับเงิน.*ลูกหนี้|ลูกหนี้.*(ชำระ|จ่าย)/.test(t))return needP(R('receipt',pay,'1130','รับชำระหนี้จากลูกหนี้: เดบิตเงินสด/ธนาคาร เครดิตลูกหนี้การค้า'));
+ if(/(จ่าย|ชำระ).*เจ้าหนี้|จ่ายชำระหนี้|ชำระหนี้/.test(t))return needP(R('payment','2110',pay,'ชำระหนี้เจ้าหนี้: เดบิตเจ้าหนี้การค้า เครดิตเงินสด/ธนาคาร'));
+ if(/ลงทุน|นำเงิน.*มาลง/.test(t))return R('receipt',pay,'3110','เจ้าของลงทุน: เดบิตเงินสด เครดิตทุน');
+ if(/ถอน.*ส่วนตัว/.test(t))return R('payment','3120',pay,'เจ้าของถอนใช้ส่วนตัว: เดบิตถอนใช้ส่วนตัว เครดิตเงินสด');
+ if(/กู้|ยืมเงิน/.test(t)&&!/จ่าย|ชำระ|คืน/.test(t))return R('receipt',pay,'2210','กู้เงิน: เดบิตเงินสด เครดิตเงินกู้ยืม');
+ if(/ซื้อ.*(อุปกรณ์|เครื่อง|คอมพิวเตอร์|โต๊ะ|เก้าอี้)/.test(t))return how(k=>k==='credit'?R('general','1210','2110','ซื้อสินทรัพย์ไม่ใช่สินค้าเป็นเงินเชื่อ บันทึกในสมุดรายวันทั่วไป'):R('payment','1210',pay,'ซื้อสินทรัพย์เป็นเงินสด'));
+ if(/ซื้อ/.test(t)&&/สินค้า|วัตถุดิบ/.test(t))return how(k=>k==='credit'?R('purchase','5110','2110','ซื้อสินค้าเงินเชื่อ: เดบิตซื้อสินค้า เครดิตเจ้าหนี้การค้า'):R('payment','5110',pay,'ซื้อสินค้าเงินสด: เดบิตซื้อสินค้า เครดิตเงินสด'));
+ if(/ขาย|ให้บริการ|ค่าบริการ/.test(t)&&!/จ่าย/.test(t)){const rev=/บริการ/.test(t)?'4120':'4110';
+  return how(k=>k==='credit'?R('sales','1130',rev,'ขายเงินเชื่อ: เดบิตลูกหนี้การค้า เครดิตรายได้'):R('receipt',pay,rev,'ขายเงินสด: เดบิตเงินสด เครดิตรายได้'))}
+ if(/จ่าย|ชำระ/.test(t)){const ex=/เงินเดือน|ค่าแรง/.test(t)?'5210':/เช่า/.test(t)?'5220':/ไฟ|ค่าน้ำ|โทรศัพท์|อินเทอร์เน็ต/.test(t)?'5230':/โฆษณา/.test(t)?'5240':'5290';
+  return credit?needP(R('general',ex,'2110','ค่าใช้จ่ายค้างจ่าย: เดบิตค่าใช้จ่าย เครดิตเจ้าหนี้')):R('payment',ex,pay,'จ่ายค่าใช้จ่าย: เดบิตค่าใช้จ่าย เครดิตเงินสด')}
+ return ask('ไม่เข้าใจประเภทรายการค้า กรุณาอธิบายเพิ่ม เช่น ซื้อ/ขาย/รับ/จ่าย และวิธีชำระเงิน')}
+const split=s=>s.split(/\n+|;|(?<=\S)\s+(?=\d+[.)]\s)/).map(x=>x.replace(/^\s*\d+[.)]\s*/,'').trim()).filter(Boolean);
+
+/* ===== API จำลอง (เส้นทางเดียวกับเวอร์ชัน Node) ===== */
+const sum=(a,k)=>a.reduce((s,r)=>s+r[k],0);
+const routes={
+ 'GET /accounts':()=>[...S.accounts].sort((a,b)=>a.code.localeCompare(b.code)),
+ 'POST /accounts':b=>{if(!/^\d{3,6}$/.test(b.code||'')||!b.name||!['asset','liability','equity','revenue','expense'].includes(b.type))throw new Error('ข้อมูลบัญชีไม่ถูกต้อง');if(S.accounts.some(a=>a.code===b.code))throw new Error('รหัสบัญชีซ้ำ');S.accounts.push({code:b.code,name:b.name,type:b.type});persist();return{ok:1}},
+ 'PUT /accounts':b=>{const a=S.accounts.find(a=>a.code===b.code);a.name=b.name;persist();return{ok:1}},
+ 'POST /analyze':b=>({mode:'demo',items:split(b.text||'').map(rule)}),
+ 'GET /entries':(_,u)=>{const j=u.get('journal'),q=u.get('q');
+  return S.entries.filter(e=>(!j||e.journal===j)&&(!q||(e.description+e.partner).includes(q))).sort((a,b)=>b.date.localeCompare(a.date)||b.id-a.id).map(e=>({...e,lines:e.lines.map(l=>({...l,name:nameOf(l.account)}))}))},
+ 'POST /entries':b=>({id:save(b)}),
+ 'PUT /entries':(b,u)=>({id:save(b,+u.get('id'))}),
+ 'POST /entries/void':(_,u)=>{const e=S.entries.find(x=>x.id===+u.get('id'));if(e)e.status='void';persist();return{ok:1}},
+ 'POST /entries/restore':(_,u)=>{const e=S.entries.find(x=>x.id===+u.get('id'));if(!e||e.status!=='void')throw new Error('ไม่พบรายการที่ยกเลิก');if(S.entries.some(x=>x.status==='posted'&&x.hash===e.hash))throw new Error('กู้คืนไม่ได้: มีรายการเหมือนกันถูกบันทึกอยู่แล้ว');e.status='posted';persist();return{ok:1}},
+ 'POST /entries/delete':(_,u)=>{const id=+u.get('id');S.entries=S.entries.filter(x=>!(x.id===id&&x.status==='void'));persist();return{ok:1}},
+ 'POST /entries/purge':()=>{S.entries=S.entries.filter(x=>x.status!=='void');persist();return{ok:1}},
+ 'GET /ledger':(_,u)=>{const ac=u.get('account'),p=u.get('partner'),a=S.accounts.find(x=>x.code===ac);if(!a)throw new Error('ไม่พบบัญชี');
+  let bal=0;const dn=['asset','expense'].includes(a.type)||ac==='3120';
+  const rows=P().filter(l=>l.account===ac&&(!p||l.partner===p)).sort((x,y)=>x.date.localeCompare(y.date)||x.entry_id-y.entry_id).map(r=>({...r,balance:(bal+=dn?r.debit-r.credit:r.credit-r.debit)}));
+  return{account:a,rows,balance:bal}},
+ 'GET /subledger':(_,u)=>{const ac=u.get('type')==='ap'?'2110':'1130',m={};
+  P().filter(l=>l.account===ac).forEach(l=>{const r=m[l.partner]||(m[l.partner]={partner:l.partner,debit:0,credit:0});r.debit+=l.debit;r.credit+=l.credit});
+  return Object.values(m).sort((a,b)=>a.partner.localeCompare(b.partner)).map(r=>({...r,balance:ac==='1130'?r.debit-r.credit:r.credit-r.debit}))},
+ 'GET /trial':()=>{const L=P();
+  const rows=[...S.accounts].sort((a,b)=>a.code.localeCompare(b.code)).map(a=>{const x=L.filter(l=>l.account===a.code),d=sum(x,'debit'),c=sum(x,'credit');return{...a,debit:d>c?d-c:0,credit:c>d?c-d:0}}).filter(r=>r.debit||r.credit);
+  const td=sum(rows,'debit'),tc=sum(rows,'credit');return{rows,debit:td,credit:tc,balanced:Math.abs(td-tc)<0.005}},
+ 'GET /dashboard':()=>{const L=P(),ty=t=>L.filter(l=>S.accounts.find(a=>a.code===l.account).type===t);
+  return{posted:S.entries.filter(e=>e.status==='posted').length,voided:S.entries.filter(e=>e.status==='void').length,debit:sum(L,'debit'),credit:sum(L,'credit'),
+   revenue:sum(ty('revenue'),'credit')-sum(ty('revenue'),'debit'),expense:sum(ty('expense'),'debit')-sum(ty('expense'),'credit'),
+   byJournal:JN.map(j=>({journal:j,n:S.entries.filter(e=>e.journal===j&&e.status==='posted').length}))}},
+ 'POST /reset':()=>{seed();return{ok:1}}};
+const api=async(p,m='GET',b)=>{const u=new URL('/'+p,'http://x');const h=routes[m+' '+u.pathname];if(!h)throw new Error('not found');return JSON.parse(JSON.stringify(h(b||{},u.searchParams)))};
+
+/* ===== UI ===== */
+const f=n=>n?Number(n).toLocaleString('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2}):'-';
+const J={purchase:'สมุดรายวันซื้อ',sales:'สมุดรายวันขาย',receipt:'สมุดรายวันรับเงิน',payment:'สมุดรายวันจ่ายเงิน',general:'สมุดรายวันทั่วไป'};
+const T={asset:'สินทรัพย์',liability:'หนี้สิน',equity:'ส่วนของเจ้าของ',revenue:'รายได้',expense:'ค่าใช้จ่าย'};
+const inp='border border-slate-300 rounded px-2 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-teal-600';
+const btn=(c='teal')=>`px-3 py-1.5 rounded text-sm font-medium text-white ${c==='teal'?'bg-teal-700 hover:bg-teal-800':c==='red'?'bg-red-700 hover:bg-red-800':'bg-slate-500 hover:bg-slate-600'}`;
+const Card=({title,children,right})=><section className="bg-white rounded border border-slate-200 mb-5"><div className="flex justify-between items-center gap-2 flex-wrap px-4 py-3 border-b border-slate-200"><h2 className="font-bold">{title}</h2>{right}</div><div className="overflow-x-auto">{children}</div></section>;
+const ask=(msg,init)=>new Promise(res=>window.__ask({msg,init,res}));
+function ConfirmHost(){const[q,setQ]=useState(null);const[v,setV]=useState('');
+ useEffect(()=>{window.__ask=x=>{setV(x.init||'');setQ(x)}},[]);
+ if(!q)return null;const p=q.init!==undefined;const done=r=>{q.res(r);setQ(null)};
+ return <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-20"><div className="bg-white rounded p-5 w-full max-w-sm"><p className="mb-3">{q.msg}</p>
+  {p&&<input autoFocus className={inp+' w-full mb-3'} value={v} onChange={e=>setV(e.target.value)}/>}
+  <div className="flex justify-end gap-2"><button className={btn('g')} onClick={()=>done(p?null:false)}>ปิด</button><button className={btn('red')} onClick={()=>done(p?v:true)}>ยืนยัน</button></div></div></div>}
+const Err=({e})=>e?<div className="m-3 p-2 bg-red-50 border border-red-300 text-red-800 rounded text-sm">{e}</div>:null;
+
+function Dashboard({accs}){const[d,setD]=useState(null);const[rows,setR]=useState([]);const[ed,setEd]=useState(null);const load=()=>{api('dashboard').then(setD);api('entries').then(setR)};useEffect(()=>{load()},[]);if(!d)return null;
+ const blank={journal:'general',date:today(),description:'',partner:'',lines:[{account:'',debit:'',credit:''},{account:'',debit:'',credit:''}]};
+ const St=({l,v,c})=><div className="bg-white border border-slate-200 rounded p-4"><div className="text-sm text-slate-500">{l}</div><div className={`text-2xl font-bold ${c||''}`}>{v}</div></div>;
+ return <div><div className="flex justify-end mb-4"><button className={btn()} onClick={()=>setEd(blank)}>+ เพิ่มรายการ (เลือกสมุดรายวันเอง)</button></div><div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
+  <St l="รายการค้าที่บันทึกแล้ว" v={d.posted}/><St l="ยกเลิกแล้ว" v={d.voided}/><St l="ยอดรวมเดบิต" v={f(d.debit)}/><St l="ยอดรวมเครดิต" v={f(d.credit)}/>
+  <St l="รายได้รวม" v={f(d.revenue)} c="text-teal-700"/><St l="ค่าใช้จ่ายรวม" v={f(d.expense)} c="text-red-700"/><St l="กำไรสุทธิ" v={f(d.revenue-d.expense)}/>
+  <St l="สถานะบัญชี" v={d.debit===d.credit?'สมดุล ✓':'ไม่สมดุล'} c={d.debit===d.credit?'text-teal-700':'text-red-700'}/></div>
+  <Card title="รายการล่าสุด (แก้ไข / ยกเลิกได้ที่นี่)"><Entries rows={rows.slice(0,8)} onEdit={e=>setEd({...e,lines:e.lines.map(l=>({account:l.account,debit:l.debit||'',credit:l.credit||''}))})} onVoid={async e=>{if(await ask(`ยกเลิกรายการ #${e.id}? ยอดในบัญชีแยกประเภทและงบทดลองจะถูกปรับอัตโนมัติ`)){await api('entries/void?id='+e.id,'POST');load()}}}/></Card>
+  <Card title="จำนวนรายการแยกตามสมุดรายวัน"><table className="w-full"><tbody>{d.byJournal.map(x=><tr key={x.journal}><td>{J[x.journal]}</td><td className="n">{x.n}</td></tr>)}</tbody></table></Card>
+  <p className="text-sm text-slate-500">โหมด AI: Demo (ระบบกฎบัญชีเบื้องต้น) · ข้อมูลเก็บในเบราว์เซอร์ของคุณ <button className="text-teal-700 underline ml-2" onClick={async()=>{if(await ask('รีเซ็ตเป็นข้อมูลตัวอย่าง? รายการที่คุณเพิ่มไว้จะหายทั้งหมด')){await api('reset','POST');load()}}}>รีเซ็ตข้อมูลตัวอย่าง</button></p>
+  {ed&&<Editor init={ed} accs={accs} onClose={()=>setEd(null)} onSaved={()=>{setEd(null);load()}}/>}</div>}
+
+function Entries({rows,onEdit,onVoid}){return <table className="w-full text-sm"><thead><tr><th>วันที่</th><th>รายการ / บัญชี</th><th className="n">เดบิต</th><th className="n">เครดิต</th><th></th></tr></thead>
+ {rows.map(e=><tbody key={e.id}>
+  <tr className={`bg-slate-50 ${e.status==='void'?'opacity-40 line-through':''}`}><td className="whitespace-nowrap">{e.date}</td><td className="font-medium">#{e.id} {e.description}{e.partner&&<span className="text-slate-500"> — {e.partner}</span>} <span className="text-xs text-teal-700">{J[e.journal]}</span></td><td></td><td></td>
+  <td className="whitespace-nowrap no-underline">{e.status==='posted'?<><button className="text-teal-700 mr-3" onClick={()=>onEdit(e)}>แก้ไข</button><button className="text-red-700" onClick={()=>onVoid(e)}>ยกเลิก</button></>:'ยกเลิกแล้ว'}</td></tr>
+  {e.lines.map((l,i)=><tr key={i} className={e.status==='void'?'opacity-40':''} style={{border:0}}><td></td><td style={{paddingLeft:l.credit?'3rem':'1.2rem'}}>{l.account} {l.name}</td><td className="n">{f(l.debit)}</td><td className="n">{f(l.credit)}</td><td></td></tr>)}</tbody>)}
+ {!rows.length&&<tbody><tr><td colSpan="5" className="text-center text-slate-500 py-6">ยังไม่มีรายการ ไปที่ "บันทึกรายการด้วย AI" เพื่อเริ่มต้น</td></tr></tbody>}</table>}
+
+function Editor({init,accs,onClose,onSaved}){const[e,setE]=useState(init);const[err,setErr]=useState('');
+ const setL=(i,k,v)=>setE({...e,lines:e.lines.map((l,j)=>j===i?{...l,[k]:v}:l)});
+ const d=e.lines.reduce((s,l)=>s+(+l.debit||0),0),c=e.lines.reduce((s,l)=>s+(+l.credit||0),0);
+ const go=async()=>{try{e.id?await api('entries?id='+e.id,'PUT',e):await api('entries','POST',e);onSaved()}catch(x){setErr(x.message)}};
+ return <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-10"><div className="bg-white rounded w-full max-w-3xl max-h-full overflow-auto">
+  <div className="p-4 border-b font-bold">{e.id?'แก้ไขรายการ #'+e.id:'เพิ่มรายการ'}</div>
+  <div className="p-4 grid grid-cols-2 gap-3">
+   <select className={inp} value={e.journal} onChange={x=>setE({...e,journal:x.target.value})}>{Object.keys(J).map(k=><option key={k} value={k}>{J[k]}</option>)}</select>
+   <input type="date" className={inp} value={e.date} onChange={x=>setE({...e,date:x.target.value})}/>
+   <input className={inp} placeholder="คำอธิบาย" value={e.description} onChange={x=>setE({...e,description:x.target.value})}/>
+   <input className={inp} placeholder="คู่ค้า (จำเป็นเมื่อใช้ลูกหนี้/เจ้าหนี้)" value={e.partner} onChange={x=>setE({...e,partner:x.target.value})}/></div>
+  <table className="w-full text-sm"><thead><tr><th>บัญชี</th><th>เดบิต</th><th>เครดิต</th><th></th></tr></thead><tbody>{e.lines.map((l,i)=><tr key={i}>
+   <td><select className={inp+' w-full'} value={l.account} onChange={x=>setL(i,'account',x.target.value)}><option value="">เลือกบัญชี</option>{accs.map(a=><option key={a.code} value={a.code}>{a.code} {a.name}</option>)}</select></td>
+   <td><input type="number" className={inp+' w-28 n'} value={l.debit||''} onChange={x=>setL(i,'debit',x.target.value)}/></td>
+   <td><input type="number" className={inp+' w-28 n'} value={l.credit||''} onChange={x=>setL(i,'credit',x.target.value)}/></td>
+   <td><button className="text-red-700" onClick={()=>setE({...e,lines:e.lines.filter((_,j)=>j!==i)})}>ลบ</button></td></tr>)}</tbody></table>
+  <div className="p-3 flex justify-between items-center"><button className="text-teal-700 text-sm" onClick={()=>setE({...e,lines:[...e.lines,{account:'',debit:'',credit:''}]})}>+ เพิ่มบรรทัด</button>
+   <span className={`text-sm ${Math.abs(d-c)<0.005&&d>0?'text-teal-700':'text-red-700'}`}>เดบิต {f(d)} / เครดิต {f(c)}</span></div>
+  <Err e={err}/><div className="p-4 border-t flex justify-end gap-2"><button className={btn('g')} onClick={onClose}>ปิด</button><button className={btn()} onClick={go}>บันทึก</button></div></div></div>}
+
+function Journal({j,accs}){const[rows,setR]=useState([]);const[q,setQ]=useState('');const[ed,setEd]=useState(null);
+ const load=()=>api(`entries?journal=${j}&q=${encodeURIComponent(q)}`).then(setR);useEffect(()=>{load()},[j,q]);
+ const blank={journal:j,date:today(),description:'',partner:'',lines:[{account:'',debit:'',credit:''},{account:'',debit:'',credit:''}]};
+ return <><Card title={J[j]} right={<div className="flex gap-2"><input className={inp} placeholder="ค้นหารายการ / คู่ค้า" value={q} onChange={e=>setQ(e.target.value)}/><button className={btn()} onClick={()=>setEd(blank)}>+ เพิ่มรายการ</button></div>}>
+  <Entries rows={rows} onEdit={e=>setEd({...e,lines:e.lines.map(l=>({account:l.account,debit:l.debit||'',credit:l.credit||''}))})} onVoid={async e=>{if(await ask(`ยกเลิกรายการ #${e.id}? ยอดในบัญชีแยกประเภทจะถูกปรับอัตโนมัติ`)){await api('entries/void?id='+e.id,'POST');load()}}}/></Card>
+  {ed&&<Editor init={ed} accs={accs} onClose={()=>setEd(null)} onSaved={()=>{setEd(null);load()}}/>}</>}
+
+function Input({accs,go}){const[text,setText]=useState('');const[res,setRes]=useState(null);const[date,setDate]=useState(today());
+ const nm=c=>(accs.find(a=>a.code===c)||{}).name||c;
+ const run=async()=>setRes((await api('analyze','POST',{text})).items);
+ const post=async(it,i)=>{try{await api('entries','POST',{journal:it.journal,date,description:it.text,partner:it.partner,lines:it.lines});setRes(r=>r.map((x,k)=>k===i?{...x,done:1,err:''}:x))}catch(e){setRes(r=>r.map((x,k)=>k===i?{...x,err:e.message}:x))}};
+ const postAll=async()=>{for(let i=0;i<res.length;i++)if(!res[i].done&&!res[i].question)await post(res[i],i)};
+ return <div><Card title="ป้อนรายการค้าเป็นภาษาธรรมชาติ"><div className="p-4">
+  <textarea rows="6" className={inp+' w-full'} value={text} onChange={e=>setText(e.target.value)} placeholder={'พิมพ์ทีละรายการ หรือวางโจทย์หลายรายการ (ขึ้นบรรทัดใหม่ หรือใส่เลขข้อ)\nเช่น ซื้อสินค้าเป็นเงินเชื่อจากบริษัท ABC จำนวน 10,000 บาท'}/>
+  <div className="flex gap-2 mt-3 items-center flex-wrap"><button className={btn()} disabled={!text.trim()} onClick={run}>วิเคราะห์รายการค้า</button>
+   <label className="text-sm ml-3">วันที่บันทึก <input type="date" className={inp} value={date} onChange={e=>setDate(e.target.value)}/></label></div></div></Card>
+  {res&&<Card title={`ผลวิเคราะห์ ${res.length} รายการ`} right={<button className={btn()} onClick={postAll}>ยืนยันทั้งหมดที่พร้อม</button>}>
+   {res.map((it,i)=><div key={i} className="p-4 border-b border-slate-200 last:border-0">
+    <div className="flex justify-between gap-3"><div className="font-medium">{i+1}. {it.text}</div>{it.done&&<span className="text-teal-700 text-sm whitespace-nowrap">บันทึกแล้ว ✓</span>}</div>
+    {it.question?<div className="mt-2 p-2 bg-amber-50 border border-amber-300 rounded text-sm">ข้อมูลไม่พอ: {it.question} แก้ข้อความด้านบนแล้ววิเคราะห์ใหม่</div>:<>
+     <div className="text-sm text-teal-700 mt-1">{J[it.journal]}{it.partner&&<> · คู่ค้า: {it.partner}</>}</div>
+     <table className="text-sm mt-2 w-full max-w-xl"><tbody>{it.lines.map((l,k)=><tr key={k}><td>{l.debit?'เดบิต':'เครดิต'}</td><td style={{paddingLeft:l.credit?'2rem':0}}>{nm(l.account)}</td><td className="n">{f(l.debit||l.credit)}</td></tr>)}</tbody></table>
+     <div className="text-xs text-slate-500 mt-1">{it.reason}</div>
+     {!it.done&&<button className={btn()+' mt-2'} onClick={()=>post(it,i)}>ยืนยันและบันทึก</button>}</>}
+    <Err e={it.err}/></div>)}
+   <div className="p-3"><button className="text-teal-700 text-sm" onClick={()=>go('trial')}>ดูงบทดลอง</button></div></Card>}</div>}
+
+function Ledger({accs}){const[ac,setAc]=useState('1110');const[d,setD]=useState(null);useEffect(()=>{api('ledger?account='+ac).then(setD)},[ac]);
+ return <Card title="บัญชีแยกประเภททั่วไป" right={<select className={inp} value={ac} onChange={e=>setAc(e.target.value)}>{accs.map(a=><option key={a.code} value={a.code}>{a.code} {a.name}</option>)}</select>}>
+  {d&&<table className="w-full text-sm"><thead><tr><th>วันที่</th><th>รายการ</th><th>สมุด</th><th className="n">เดบิต</th><th className="n">เครดิต</th><th className="n">คงเหลือ</th></tr></thead><tbody>
+   {d.rows.map((r,i)=><tr key={i}><td>{r.date}</td><td>{r.description}</td><td>{J[r.journal]}</td><td className="n">{f(r.debit)}</td><td className="n">{f(r.credit)}</td><td className="n">{f(r.balance)}</td></tr>)}
+   <tr className="font-bold bg-slate-50"><td colSpan="5">ยอดคงเหลือ</td><td className="n">{f(d.balance)}</td></tr></tbody></table>}</Card>}
+
+function Sub(){const[t,setT]=useState('ar');const[rows,setR]=useState([]);const[p,setP]=useState(null);const[det,setDet]=useState(null);
+ useEffect(()=>{setP(null);setDet(null);api('subledger?type='+t).then(setR)},[t]);
+ useEffect(()=>{p&&api(`ledger?account=${t==='ar'?'1130':'2110'}&partner=${encodeURIComponent(p)}`).then(setDet)},[p]);
+ return <><Card title={t==='ar'?'บัญชีแยกประเภทย่อย - ลูกหนี้การค้า':'บัญชีแยกประเภทย่อย - เจ้าหนี้การค้า'} right={<div className="flex gap-2"><button className={btn(t==='ar'?'teal':'g')} onClick={()=>setT('ar')}>ลูกหนี้</button><button className={btn(t==='ap'?'teal':'g')} onClick={()=>setT('ap')}>เจ้าหนี้</button></div>}>
+  <table className="w-full text-sm"><thead><tr><th>คู่ค้า (คลิกดูรายละเอียด)</th><th className="n">เดบิต</th><th className="n">เครดิต</th><th className="n">คงเหลือ</th></tr></thead><tbody>
+  {rows.map(r=><tr key={r.partner} className="cursor-pointer hover:bg-teal-50" onClick={()=>setP(r.partner)}><td className="text-teal-700">{r.partner}</td><td className="n">{f(r.debit)}</td><td className="n">{f(r.credit)}</td><td className="n">{f(r.balance)}</td></tr>)}
+  <tr className="font-bold bg-slate-50"><td>รวม (เท่ากับบัญชีคุมยอดในแยกประเภททั่วไป)</td><td className="n">{f(sum(rows,'debit'))}</td><td className="n">{f(sum(rows,'credit'))}</td><td className="n">{f(sum(rows,'balance'))}</td></tr></tbody></table></Card>
+  {det&&<Card title={'รายละเอียด: '+p}><table className="w-full text-sm"><tbody>{det.rows.map((r,i)=><tr key={i}><td>{r.date}</td><td>{r.description}</td><td className="n">{f(r.debit)}</td><td className="n">{f(r.credit)}</td><td className="n">{f(r.balance)}</td></tr>)}</tbody></table></Card>}</>}
+
+function Trial(){const[d,setD]=useState(null);useEffect(()=>{api('trial').then(setD)},[]);if(!d)return null;
+ return <Card title="งบทดลอง">{d.balanced?<div className="m-3 p-2 bg-teal-50 border border-teal-300 text-teal-800 rounded text-sm">งบทดลองสมดุล: เดบิตเท่ากับเครดิต</div>:<Err e={`งบทดลองไม่สมดุล: เดบิต ${f(d.debit)} ไม่เท่ากับเครดิต ${f(d.credit)} (ผลต่าง ${f(Math.abs(d.debit-d.credit))})`}/>}
+  <table className="w-full text-sm"><thead><tr><th>รหัส</th><th>ชื่อบัญชี</th><th>หมวด</th><th className="n">เดบิต</th><th className="n">เครดิต</th></tr></thead><tbody>
+  {d.rows.map(r=><tr key={r.code}><td>{r.code}</td><td>{r.name}</td><td>{T[r.type]}</td><td className="n">{f(r.debit)}</td><td className="n">{f(r.credit)}</td></tr>)}
+  <tr className="font-bold bg-slate-50"><td colSpan="3">รวม</td><td className="n">{f(d.debit)}</td><td className="n">{f(d.credit)}</td></tr></tbody></table></Card>}
+
+function Accounts({accs,reload}){const[q,setQ]=useState('');const[n,setN]=useState({code:'',name:'',type:'asset'});const[err,setErr]=useState('');
+ const add=async()=>{try{await api('accounts','POST',n);setN({code:'',name:'',type:'asset'});setErr('');reload()}catch(e){setErr(e.message)}};
+ const edit=async a=>{const name=await ask('ชื่อบัญชีใหม่',a.name);if(name){await api('accounts','PUT',{...a,name});reload()}};
+ return <Card title="ผังบัญชี" right={<input className={inp} placeholder="ค้นหารหัส / ชื่อบัญชี" value={q} onChange={e=>setQ(e.target.value)}/>}>
+  <div className="p-3 flex gap-2 flex-wrap bg-slate-50"><input className={inp+' w-24'} placeholder="รหัส" value={n.code} onChange={e=>setN({...n,code:e.target.value})}/><input className={inp} placeholder="ชื่อบัญชีใหม่" value={n.name} onChange={e=>setN({...n,name:e.target.value})}/>
+   <select className={inp} value={n.type} onChange={e=>setN({...n,type:e.target.value})}>{Object.keys(T).map(k=><option key={k} value={k}>{T[k]}</option>)}</select><button className={btn()} onClick={add}>เพิ่มบัญชี</button></div><Err e={err}/>
+  <table className="w-full text-sm"><thead><tr><th>รหัส</th><th>ชื่อบัญชี</th><th>หมวด</th><th></th></tr></thead><tbody>
+  {accs.filter(a=>(a.code+a.name).includes(q)).map(a=><tr key={a.code}><td>{a.code}</td><td>{a.name}</td><td>{T[a.type]}</td><td><button className="text-teal-700" onClick={()=>edit(a)}>แก้ไขชื่อ</button></td></tr>)}</tbody></table></Card>}
+
+function Voided(){const[rows,setR]=useState([]);const[err,setErr]=useState('');
+ const load=()=>api('entries').then(r=>setR(r.filter(e=>e.status==='void')));useEffect(()=>{load()},[]);
+ const act=async(p,e,msg)=>{if(await ask(msg)){try{await api(p+e.id,'POST');setErr('');load()}catch(x){setErr(x.message)}}};
+ return <Card title={`รายการที่ยกเลิก (${rows.length})`} right={rows.length>0&&<button className={btn('red')} onClick={async()=>{if(await ask('ลบรายการที่ยกเลิกทั้งหมดถาวร? กู้คืนไม่ได้')){await api('entries/purge','POST');load()}}}>ลบทั้งหมดถาวร</button>}><Err e={err}/>
+  <table className="w-full text-sm"><thead><tr><th>วันที่</th><th>รายการ / บัญชี</th><th className="n">เดบิต</th><th className="n">เครดิต</th><th></th></tr></thead>
+  {rows.map(e=><tbody key={e.id}><tr className="bg-slate-50"><td className="whitespace-nowrap">{e.date}</td><td className="font-medium">#{e.id} {e.description}{e.partner&&<span className="text-slate-500"> — {e.partner}</span>} <span className="text-xs text-teal-700">{J[e.journal]}</span></td><td></td><td></td>
+   <td className="whitespace-nowrap"><button className="text-teal-700 mr-3" onClick={()=>act('entries/restore?id=',e,`กู้คืนรายการ #${e.id}? รายการจะกลับไปนับในบัญชีอีกครั้ง`)}>กู้คืน</button><button className="text-red-700" onClick={()=>act('entries/delete?id=',e,`ลบรายการ #${e.id} ถาวร? กู้คืนไม่ได้`)}>ลบถาวร</button></td></tr>
+   {e.lines.map((l,i)=><tr key={i} style={{border:0}}><td></td><td style={{paddingLeft:l.credit?'3rem':'1.2rem'}}>{l.account} {l.name}</td><td className="n">{f(l.debit)}</td><td className="n">{f(l.credit)}</td><td></td></tr>)}</tbody>)}
+  {!rows.length&&<tbody><tr><td colSpan="5" className="text-center text-slate-500 py-6">ไม่มีรายการที่ยกเลิก</td></tr></tbody>}</table></Card>}
+
+function App(){const[pg,setPg]=useState('dash');const[accs,setAccs]=useState([]);const[ver,setVer]=useState(0);const load=()=>api('accounts').then(setAccs);useEffect(()=>{load()},[]);
+ useEffect(()=>{window.__reload=()=>{load();setVer(v=>v+1)};
+  try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch{}
+  (async()=>{try{const[db,user]=await Promise.all([claude.use('db'),claude.use('user')]);if(!db||!user)return;
+   const id=await user.id();DB=db.collection('data/users/'+id).doc('ledger');const s=await DB.get();
+   if(s.exists){const t=JSON.parse(s.data().json);if(t&&Array.isArray(t.entries)){S=t;try{localStorage.setItem(K,JSON.stringify(S))}catch{}window.__reload()}}
+   else await DB.set({json:JSON.stringify(S),at:Date.now()})}catch{}})()},[]);
+ const menu=[['dash','ภาพรวม'],['input','บันทึกรายการด้วย AI'],...Object.keys(J).map(k=>['j:'+k,J[k]]),['ledger','บัญชีแยกประเภททั่วไป'],['sub','บัญชีแยกประเภทย่อย'],['trial','งบทดลอง'],['void','รายการที่ยกเลิก'],['coa','ผังบัญชี']];
+ return <div className="flex min-h-screen"><ConfirmHost/><aside className="w-56 shrink-0 text-white p-3" style={{background:'#12313a'}}>
+  <div className="font-bold text-lg px-3 py-3">AI Accounting</div>
+  {menu.map(([k,l])=><button key={k} onClick={()=>setPg(k)} className={`block w-full text-left px-3 py-2 rounded text-sm ${pg===k?'bg-teal-700':'hover:bg-white/10'} ${k==='j:purchase'?'mt-3':''}`}>{l}</button>)}</aside>
+  <main key={ver} className="flex-1 p-6 min-w-0"><h1 className="text-xl font-bold mb-4">{(menu.find(m=>m[0]===pg)||[])[1]}</h1>
+   {pg==='dash'&&<Dashboard accs={accs}/>}{pg==='input'&&<Input accs={accs} go={setPg}/>}{pg.startsWith('j:')&&<Journal key={pg} j={pg.slice(2)} accs={accs}/>}
+   {pg==='ledger'&&<Ledger accs={accs}/>}{pg==='sub'&&<Sub/>}{pg==='trial'&&<Trial/>}{pg==='void'&&<Voided/>}{pg==='coa'&&<Accounts accs={accs} reload={load}/>}</main></div>}
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script></body></html>
